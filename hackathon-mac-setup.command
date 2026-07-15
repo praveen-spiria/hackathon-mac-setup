@@ -29,6 +29,24 @@ if [ "${1:-}" = "--uninstall" ]; then
   exit 0
 fi
 
+# ---------- Already set up? ----------
+# If this Mac already has a real git (Xcode Command Line Tools or similar)
+# and a recent Node.js that we didn't install, leave everything alone.
+HAVE_GIT=""; HAVE_NODE=""
+xcode-select -p >/dev/null 2>&1 && HAVE_GIT=1
+NODE_NOW="$(command -v node 2>/dev/null || true)"
+case "$NODE_NOW" in
+  ""|"$TOOLS"*) ;;  # no node yet, or ours from a previous run: (re)install
+  *) NODE_MAJOR="$(node -v 2>/dev/null | sed 's/^v//; s/\..*$//')"
+     [ "${NODE_MAJOR:-0}" -ge 18 ] 2>/dev/null && HAVE_NODE=1 ;;
+esac
+if [ -n "$HAVE_GIT" ] && [ -n "$HAVE_NODE" ]; then
+  echo ""
+  echo "Good news — this Mac already has git and Node.js $(node -v 2>/dev/null)."
+  echo "Nothing to install; you're ready for the hackathon as-is."
+  exit 0
+fi
+
 ARCH="$(uname -m)"
 case "$ARCH" in
   arm64)  NODE_ARCH="arm64"; GIT_ARCH="arm64" ;;
@@ -51,7 +69,7 @@ mkdir -p "$TOOLS/bin"
 NODE_VERSION="$(curl -fsSL https://nodejs.org/dist/index.tab 2>/dev/null | awk 'NR>1 && $10 != "-" {print $1; exit}')" || true
 [ -n "$NODE_VERSION" ] || NODE_VERSION="v24.4.1"
 echo "[1/3] Downloading Node.js $NODE_VERSION ..."
-curl -fL --progress-bar \
+curl -fL --retry 3 --progress-bar \
   "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-darwin-${NODE_ARCH}.tar.gz" \
   -o "$WORK/node.tar.gz"
 rm -rf "$TOOLS/node"
@@ -64,7 +82,7 @@ GIT_URL="$(curl -fsSL https://api.github.com/repos/desktop/dugite-native/release
   | grep -o "\"browser_download_url\": *\"[^\"]*macOS-${GIT_ARCH}\.lzma\"" \
   | grep -o 'https[^"]*' | head -1)" || true
 [ -n "$GIT_URL" ] || GIT_URL="https://github.com/desktop/dugite-native/releases/download/v2.53.0-3/dugite-native-v2.53.0-f49d009-macOS-${GIT_ARCH}.lzma"
-curl -fL --progress-bar "$GIT_URL" -o "$WORK/git.tar.lzma"
+curl -fL --retry 3 --progress-bar "$GIT_URL" -o "$WORK/git.tar.lzma"
 rm -rf "$TOOLS/git"
 mkdir -p "$TOOLS/git"
 tar xf "$WORK/git.tar.lzma" -C "$TOOLS/git"
@@ -117,17 +135,22 @@ fi
 [ -n "${GIT_USER_NAME:-}" ]  && git config --global user.name  "$GIT_USER_NAME"
 [ -n "${GIT_USER_EMAIL:-}" ] && git config --global user.email "$GIT_USER_EMAIL"
 if ! git config --global user.name >/dev/null 2>&1; then
-  {
-    read -rp "Your name (shown on your git commits): " GIT_NAME < /dev/tty
-    read -rp "Your email (shown on your git commits): " GIT_EMAIL < /dev/tty
-    [ -n "${GIT_NAME:-}" ]  && git config --global user.name  "$GIT_NAME"
-    [ -n "${GIT_EMAIL:-}" ] && git config --global user.email "$GIT_EMAIL"
-  } 2>/dev/null || {
+  # (prompts go to stdout: read -p writes to stderr, which is invisible
+  #  when this block needs its errors silenced for no-tty runs)
+  if { : < /dev/tty; } 2>/dev/null; then
+    echo ""
+    printf 'Your name (shown on your git commits): '
+    read -r GIT_NAME < /dev/tty || GIT_NAME=""
+    printf 'Your email (shown on your git commits): '
+    read -r GIT_EMAIL < /dev/tty || GIT_EMAIL=""
+    [ -n "${GIT_NAME:-}" ]  && git config --global user.name  "$GIT_NAME"  || true
+    [ -n "${GIT_EMAIL:-}" ] && git config --global user.email "$GIT_EMAIL" || true
+  else
     echo ""
     echo "One thing left to do before your first commit — run:"
     echo '  git config --global user.name "Your Name"'
     echo '  git config --global user.email "you@example.com"'
-  }
+  fi
 fi
 
 echo ""
