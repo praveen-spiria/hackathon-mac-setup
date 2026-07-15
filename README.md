@@ -15,7 +15,7 @@ curl -fsSL https://raw.githubusercontent.com/praveen-spiria/hackathon-mac-setup/
 
 Everything is installed into a single folder in your home directory (`~/HackathonTools`). Works on Apple Silicon (M1–M4) and Intel Macs.
 
-**Already have git and Node.js?** The script detects that, tells you you're all set, and changes nothing — so it's safe for everyone on the team to run it.
+**Already have git or Node.js?** The script only installs what's missing — an existing git or Node.js is detected and left completely alone. If you have both, it says so and changes nothing. Safe for everyone on the team to run.
 
 ## Uninstall
 

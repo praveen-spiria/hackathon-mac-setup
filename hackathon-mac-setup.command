@@ -29,18 +29,18 @@ if [ "${1:-}" = "--uninstall" ]; then
   exit 0
 fi
 
-# ---------- Already set up? ----------
-# If this Mac already has a real git (Xcode Command Line Tools or similar)
-# and a recent Node.js that we didn't install, leave everything alone.
-HAVE_GIT=""; HAVE_NODE=""
-xcode-select -p >/dev/null 2>&1 && HAVE_GIT=1
+# ---------- What's already here? ----------
+# Skip anything this Mac already has that we didn't install ourselves:
+# a real git (Xcode Command Line Tools or similar) and a recent Node.js.
+NEED_GIT=1; NEED_NODE=1
+xcode-select -p >/dev/null 2>&1 && NEED_GIT=""
 NODE_NOW="$(command -v node 2>/dev/null || true)"
 case "$NODE_NOW" in
   ""|"$TOOLS"*) ;;  # no node yet, or ours from a previous run: (re)install
   *) NODE_MAJOR="$(node -v 2>/dev/null | sed 's/^v//; s/\..*$//')"
-     [ "${NODE_MAJOR:-0}" -ge 18 ] 2>/dev/null && HAVE_NODE=1 ;;
+     [ "${NODE_MAJOR:-0}" -ge 18 ] 2>/dev/null && NEED_NODE="" ;;
 esac
-if [ -n "$HAVE_GIT" ] && [ -n "$HAVE_NODE" ]; then
+if [ -z "$NEED_GIT" ] && [ -z "$NEED_NODE" ]; then
   echo ""
   echo "Good news — this Mac already has git and Node.js $(node -v 2>/dev/null)."
   echo "Nothing to install; you're ready for the hackathon as-is."
@@ -59,37 +59,42 @@ trap 'rm -rf "$WORK"' EXIT
 
 echo ""
 echo "Setting up hackathon tools in $TOOLS  (CPU: $ARCH)"
-echo "This downloads about 90 MB and takes a couple of minutes."
+echo "This downloads what's missing (up to ~90 MB) and takes a couple of minutes."
 echo ""
 mkdir -p "$TOOLS/bin"
 
 # ---------- Node.js (latest LTS from nodejs.org) ----------
-# (|| true: the early-exiting reader SIGPIPEs curl, which pipefail would
-# otherwise turn into a fatal error even though the value was captured)
-NODE_VERSION="$(curl -fsSL https://nodejs.org/dist/index.tab 2>/dev/null | awk 'NR>1 && $10 != "-" {print $1; exit}')" || true
-[ -n "$NODE_VERSION" ] || NODE_VERSION="v24.4.1"
-echo "[1/3] Downloading Node.js $NODE_VERSION ..."
-curl -fL --retry 3 --progress-bar \
-  "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-darwin-${NODE_ARCH}.tar.gz" \
-  -o "$WORK/node.tar.gz"
-rm -rf "$TOOLS/node"
-mkdir -p "$TOOLS/node"
-tar xzf "$WORK/node.tar.gz" -C "$TOOLS/node" --strip-components 1
+if [ -n "$NEED_NODE" ]; then
+  # (|| true: the early-exiting reader SIGPIPEs curl, which pipefail would
+  # otherwise turn into a fatal error even though the value was captured)
+  NODE_VERSION="$(curl -fsSL https://nodejs.org/dist/index.tab 2>/dev/null | awk 'NR>1 && $10 != "-" {print $1; exit}')" || true
+  [ -n "$NODE_VERSION" ] || NODE_VERSION="v24.4.1"
+  echo "[1/3] Downloading Node.js $NODE_VERSION ..."
+  curl -fL --retry 3 --progress-bar \
+    "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-darwin-${NODE_ARCH}.tar.gz" \
+    -o "$WORK/node.tar.gz"
+  rm -rf "$TOOLS/node"
+  mkdir -p "$TOOLS/node"
+  tar xzf "$WORK/node.tar.gz" -C "$TOOLS/node" --strip-components 1
+else
+  echo "[1/3] Node.js $(node -v 2>/dev/null) already installed — skipping."
+fi
 
 # ---------- Git (dugite-native: the portable git build GitHub Desktop ships) ----------
-echo "[2/3] Downloading portable Git ..."
-GIT_URL="$(curl -fsSL https://api.github.com/repos/desktop/dugite-native/releases/latest 2>/dev/null \
-  | grep -o "\"browser_download_url\": *\"[^\"]*macOS-${GIT_ARCH}\.lzma\"" \
-  | grep -o 'https[^"]*' | head -1)" || true
-[ -n "$GIT_URL" ] || GIT_URL="https://github.com/desktop/dugite-native/releases/download/v2.53.0-3/dugite-native-v2.53.0-f49d009-macOS-${GIT_ARCH}.lzma"
-curl -fL --retry 3 --progress-bar "$GIT_URL" -o "$WORK/git.tar.lzma"
-rm -rf "$TOOLS/git"
-mkdir -p "$TOOLS/git"
-tar xf "$WORK/git.tar.lzma" -C "$TOOLS/git"
+if [ -n "$NEED_GIT" ]; then
+  echo "[2/3] Downloading portable Git ..."
+  GIT_URL="$(curl -fsSL https://api.github.com/repos/desktop/dugite-native/releases/latest 2>/dev/null \
+    | grep -o "\"browser_download_url\": *\"[^\"]*macOS-${GIT_ARCH}\.lzma\"" \
+    | grep -o 'https[^"]*' | head -1)" || true
+  [ -n "$GIT_URL" ] || GIT_URL="https://github.com/desktop/dugite-native/releases/download/v2.53.0-3/dugite-native-v2.53.0-f49d009-macOS-${GIT_ARCH}.lzma"
+  curl -fL --retry 3 --progress-bar "$GIT_URL" -o "$WORK/git.tar.lzma"
+  rm -rf "$TOOLS/git"
+  mkdir -p "$TOOLS/git"
+  tar xf "$WORK/git.tar.lzma" -C "$TOOLS/git"
 
-# dugite-native expects its host app to point git at its helpers,
-# so install a small wrapper that does the same thing.
-cat > "$TOOLS/bin/git" <<'WRAPPER'
+  # dugite-native expects its host app to point git at its helpers,
+  # so install a small wrapper that does the same thing.
+  cat > "$TOOLS/bin/git" <<'WRAPPER'
 #!/bin/bash
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../git" && pwd)"
 export GIT_EXEC_PATH="$ROOT/libexec/git-core"
@@ -97,7 +102,10 @@ export GIT_TEMPLATE_DIR="$ROOT/share/git-core/templates"
 export GIT_CONFIG_SYSTEM="$ROOT/etc/gitconfig"
 exec "$ROOT/bin/git" "$@"
 WRAPPER
-chmod +x "$TOOLS/bin/git"
+  chmod +x "$TOOLS/bin/git"
+else
+  echo "[2/3] Git already installed — skipping."
+fi
 
 # If these files arrived via a browser/AirDrop zip instead of this
 # script's own downloads, clear Gatekeeper quarantine so they run.
@@ -126,7 +134,8 @@ echo "  npm:  $(npm -v)"
 
 # Use the bundled Git Credential Manager so pushing to GitHub opens a
 # normal browser login instead of asking for tokens in the terminal.
-if ! git config --global credential.helper >/dev/null 2>&1; then
+# (only with our portable git — a pre-existing system git has no "manager")
+if [ -n "$NEED_GIT" ] && ! git config --global credential.helper >/dev/null 2>&1; then
   git config --global credential.helper manager
 fi
 
